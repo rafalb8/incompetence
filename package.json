@@ -1,0 +1,12 @@
+{
+  "name": "incompetence",
+  "version": "0.1.0",
+  "private": true,
+  "keywords": [],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@types/node": "*"
+  }
+}
