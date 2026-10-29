@@ -49,7 +49,5 @@ Should we simplify error handling?
 - Modes are session-local. Session switches and reloads clear temporary mode state.
 - Chat `/apply` and Plan `/apply --keep` run in the current session; the plan text is not repeated.
 - With `--keep`, the execution model is switched in the current session and the original model is restored when the turn settles.
-
-```
-
-```
+- Footer status always shows the active mode, colored with theme tokens: `▶️ Normal` (blue), `📝 Plan` (amber), `💬 Chat` (violet), `🔨 Apply` (green). In Plan mode the planner and execution models follow (`📝 Plan opus → gpt-5-coder`); ids omit the provider prefix.
+- Plan `/apply` (without `--keep`) reports `🔨 Apply` in the new session while it works and returns to `▶️ Normal` when the run settles; the executor model is kept in the new session, the planner model is restored only with `--keep`.

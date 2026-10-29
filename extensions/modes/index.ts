@@ -17,6 +17,20 @@ type Mode = "off" | ReadMode | "apply";
 const HANDOFF = "modes-executor";
 const HANDOFF_DONE = "modes-executor-done";
 
+const LABEL = {
+  off: "▶️ Normal",
+  plan: "📝 Plan",
+  chat: "💬 Chat",
+  apply: "🔨 Apply",
+} as const;
+
+const COLOR = {
+  off: "border",
+  plan: "warning",
+  chat: "accent",
+  apply: "success",
+} as const;
+
 export default function (pi: ExtensionAPI) {
   let mode: Mode = "off";
   let previous: string[] | undefined;
@@ -37,10 +51,8 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.setStatus(
       "modes",
       mode === "plan" && plan
-        ? `PLAN ${ctx.model?.id ?? "?"} → ${plan.execute.id}`
-        : mode === "off"
-          ? undefined
-          : mode.toUpperCase(),
+        ? `${ctx.ui.theme.fg(COLOR.plan, LABEL.plan)} ${ctx.model?.id ?? "?"} → ${plan.execute.id}`
+        : ctx.ui.theme.fg(COLOR[mode], LABEL[mode]),
     );
   }
 
@@ -99,7 +111,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     if (mode !== "off" && mode !== target) {
-      ctx.ui.notify(`Already in ${mode.toUpperCase()} mode`, "warning");
+      ctx.ui.notify(`Already in ${LABEL[mode]} mode`, "warning");
       return;
     }
 
@@ -156,7 +168,7 @@ export default function (pi: ExtensionAPI) {
     mode = target;
     readOnly();
     status(ctx);
-    ctx.ui.notify(`${target} mode enabled`, "info");
+    ctx.ui.notify(`${LABEL[target]} mode enabled`, "info");
   }
 
   pi.registerCommand("plan", {
@@ -362,6 +374,14 @@ ${text}${extra}`;
       }
 
       if (target) {
+        // Pi creates a new extension instance for the replacement session, so
+        // the /apply command handler's mode state is gone. The persisted HANDOFF
+        // entry (appended by setup(), before this handler runs) marks this session
+        // as an execution session, and HANDOFF_DONE marks where it was consumed.
+        mode = "apply";
+        applyPlan = true;
+        status(ctx);
+
         try {
           const executor = (await ctx.modelRegistry.getAvailable()).find(
             (model) => modelId(model) === target,
@@ -394,7 +414,7 @@ ${text}${extra}`;
       mode = "chat";
       readOnly();
       status(ctx);
-      ctx.ui.notify("Back to chat mode", "info");
+      ctx.ui.notify(`Back to ${LABEL.chat} mode`, "info");
       return;
     }
 
