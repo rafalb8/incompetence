@@ -4,16 +4,18 @@ Read-only **Plan** and **Chat** modes with `/apply`, optional planning/execution
 
 ## Commands
 
-| Command | Planning model | Execution model |
-|---|---|---|
-| `/plan` | Current | Current |
-| `/plan opus` | Opus | Original model |
-| `/plan opus coder` | Opus | Coder |
+| Command            | Planning model | Execution model |
+| ------------------ | -------------- | --------------- |
+| `/plan`            | Current        | Current         |
+| `/plan opus`       | Opus           | Original model  |
+| `/plan opus coder` | Opus           | Coder           |
 
 - `/plan` enters read-only planning. Send the planning request separately.
 - `/chat` enters read-only coding discussion.
 - `/apply` in Plan mode creates a fresh session using the execution model.
 - `/apply` in Chat mode implements changes in the current session, then returns to Chat.
+- `/apply --keep` in Plan mode implements changes in the current session, keeping the planning context.
+- `--keep` must be the first argument; remaining text is added as execution instructions.
 - `/apply <instructions>` adds execution instructions.
 - Repeating `/plan` or `/chat` toggles the active mode off.
 - Direct Plan ↔ Chat switching is not supported.
@@ -45,4 +47,9 @@ Should we simplify error handling?
 - Read-only annotations are tool-provided hints, not verified guarantees. This restriction is workflow control, not a security sandbox.
 - If the execution-model handoff fails, tool calls are blocked and the turn is aborted where supported. Return to the planning session and retry after fixing model availability.
 - Modes are session-local. Session switches and reloads clear temporary mode state.
+- Chat `/apply` and Plan `/apply --keep` run in the current session; the plan text is not repeated.
+- With `--keep`, the execution model is switched in the current session and the original model is restored when the turn settles.
+
+```
+
 ```

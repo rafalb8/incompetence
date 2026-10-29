@@ -28,6 +28,8 @@ export default function (pi: ExtensionAPI) {
       }
     | undefined;
 
+  let applyPlan = false;
+
   let completionContext: ExtensionContext | undefined;
   let handoff: "pending" | "ready" | "failed" = "pending";
 
@@ -172,7 +174,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("apply", {
-    description: "Implement the current plan or proposed changes",
+    description:
+      "Implement the current plan or proposed changes (--keep reuses the current session)",
     handler: async (args, ctx) => {
       if (mode !== "plan" && mode !== "chat") {
         ctx.ui.notify("Enable /plan or /chat first", "warning");
@@ -184,95 +187,110 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      const extra = args.trim()
-        ? `\nAdditional instructions: ${args.trim()}`
+      const words = args.trim().split(/\s+/).filter(Boolean);
+      const keep = words[0] === "--keep";
+      const instructions = words.slice(keep ? 1 : 0).join(" ");
+      const extra = instructions
+        ? `\nAdditional instructions: ${instructions}`
         : "";
+      const fromPlan = mode === "plan";
 
-      if (mode === "plan") {
+      if (fromPlan) {
         if (!plan) return;
 
-        const branch = ctx.sessionManager.getBranch();
-        const startId = plan.start;
-        const start = startId
-          ? branch.findIndex((entry) => entry.id === startId)
-          : -1;
+        if (!keep) {
+          const branch = ctx.sessionManager.getBranch();
+          const startId = plan.start;
+          const start = startId
+            ? branch.findIndex((entry) => entry.id === startId)
+            : -1;
 
-        if (startId && start < 0) {
-          ctx.ui.notify("Planning context changed", "warning");
-          return;
-        }
+          if (startId && start < 0) {
+            ctx.ui.notify("Planning context changed", "warning");
+            return;
+          }
 
-        const entry = branch
-          .slice(start + 1)
-          .reverse()
-          .find(
-            (entry) =>
-              entry.type === "message" &&
-              entry.message.role === "assistant" &&
-              entry.message.stopReason === "stop",
-          );
+          const entry = branch
+            .slice(start + 1)
+            .reverse()
+            .find(
+              (entry) =>
+                entry.type === "message" &&
+                entry.message.role === "assistant" &&
+                entry.message.stopReason === "stop",
+            );
 
-        const text =
-          entry?.type === "message" && entry.message.role === "assistant"
-            ? entry.message.content
-                .filter((content) => content.type === "text")
-                .map((content) => content.text)
-                .join("\n")
-                .trim()
-            : "";
+          const text =
+            entry?.type === "message" && entry.message.role === "assistant"
+              ? entry.message.content
+                  .filter((content) => content.type === "text")
+                  .map((content) => content.text)
+                  .join("\n")
+                  .trim()
+              : "";
 
-        if (!text) {
-          ctx.ui.notify("No completed plan found", "warning");
-          return;
-        }
+          if (!text) {
+            ctx.ui.notify("No completed plan found", "warning");
+            return;
+          }
 
-        const kickoff = `Implement the following approved plan.
+          const kickoff = `Implement the following approved plan.
 
 Inspect relevant files before editing. If the plan is
 incomplete, unclear, or outdated, ask before making changes.
 Follow project instructions, implement only the plan,
-verify the result, and summarize what changed.
+and summarize what changed.
 
 ## Approved plan
 
 ${text}${extra}`;
 
-        const parent = ctx.sessionManager.getSessionFile();
-        const executor = modelId(plan.execute);
+          const parent = ctx.sessionManager.getSessionFile();
+          const executor = modelId(plan.execute);
 
-        try {
-          const result = await ctx.newSession({
-            ...(parent ? { parentSession: parent } : {}),
-            setup: async (sm) => {
-              sm.appendCustomEntry(HANDOFF, executor);
-            },
-            withSession: async (next) => {
-              await next.sendUserMessage(kickoff);
-            },
-          });
+          try {
+            const result = await ctx.newSession({
+              ...(parent ? { parentSession: parent } : {}),
+              setup: async (sm) => {
+                sm.appendCustomEntry(HANDOFF, executor);
+              },
+              withSession: async (next) => {
+                await next.sendUserMessage(kickoff);
+              },
+            });
 
-          if (result.cancelled) {
-            ctx.ui.notify("New session cancelled", "warning");
+            if (result.cancelled) {
+              ctx.ui.notify("New session cancelled", "warning");
+            }
+          } catch (error) {
+            ctx.ui.notify(String(error), "error");
           }
-        } catch (error) {
-          ctx.ui.notify(String(error), "error");
+
+          return;
         }
 
-        return;
+        try {
+          await select(plan.execute, ctx);
+        } catch (error) {
+          ctx.ui.notify(String(error), "error");
+          return;
+        }
       }
 
-      // Chat applies in the current session, then returns to Chat.
+      applyPlan = fromPlan;
       mode = "apply";
       if (previous) pi.setActiveTools(previous);
       status(ctx);
 
       try {
         pi.sendUserMessage(
-          `Implement only the latest agreed changes.${extra} ` +
-            "If unclear or outdated, ask before editing.",
+          (fromPlan
+            ? "Implement the plan above in this session."
+            : "Implement only the latest agreed changes.") +
+            `${extra} If unclear or outdated, ask before editing.`,
         );
       } catch (error) {
-        mode = "chat";
+        mode = fromPlan ? "plan" : "chat";
         readOnly();
         status(ctx);
         ctx.ui.notify(String(error), "error");
@@ -369,13 +387,25 @@ ${text}${extra}`;
     }
   });
 
-  pi.on("agent_settled", (_event, ctx) => {
+  pi.on("agent_settled", async (_event, ctx) => {
     if (mode !== "apply") return;
 
-    mode = "chat";
-    readOnly();
-    status(ctx);
-    ctx.ui.notify("Back to chat mode", "info");
+    if (!applyPlan) {
+      mode = "chat";
+      readOnly();
+      status(ctx);
+      ctx.ui.notify("Back to chat mode", "info");
+      return;
+    }
+
+    try {
+      if (plan) await select(plan.original, ctx);
+    } catch (error) {
+      ctx.ui.notify(String(error), "error");
+    }
+
+    reset(ctx);
+    applyPlan = false;
   });
 
   pi.on("model_select", (_event, ctx) => status(ctx));

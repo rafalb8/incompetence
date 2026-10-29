@@ -13,5 +13,5 @@ Wait for /apply.`,
 
   apply: `APPLY MODE: Implement only the latest agreed changes.
 If unclear or stale, ask before editing. Avoid unrelated
-changes. Verify and summarize the result.`,
+changes. Summarize the result.`,
 } as const;
