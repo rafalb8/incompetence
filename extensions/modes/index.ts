@@ -17,18 +17,11 @@ type Mode = "off" | ReadMode | "apply";
 const HANDOFF = "modes-executor";
 const HANDOFF_DONE = "modes-executor-done";
 
-const LABEL = {
-  off: "▶️ Normal",
-  plan: "📝 Plan",
-  chat: "💬 Chat",
-  apply: "🔨 Apply",
-} as const;
-
-const COLOR = {
-  off: "border",
-  plan: "warning",
-  chat: "accent",
-  apply: "success",
+const MODE = {
+  off: { label: "▶️ Normal", color: "border" },
+  plan: { label: "📝 Plan", color: "warning" },
+  chat: { label: "💬 Chat", color: "accent" },
+  apply: { label: "🔨 Apply", color: "success" },
 } as const;
 
 export default function (pi: ExtensionAPI) {
@@ -51,19 +44,21 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.setStatus(
       "modes",
       mode === "plan" && plan
-        ? `${ctx.ui.theme.fg(COLOR.plan, LABEL.plan)} ${ctx.model?.id ?? "?"} → ${plan.execute.id}`
-        : ctx.ui.theme.fg(COLOR[mode], LABEL[mode]),
+        ? `${ctx.ui.theme.fg(MODE.plan.color, MODE.plan.label)} ${ctx.model?.id ?? "?"} → ${plan.execute.id}`
+        : ctx.ui.theme.fg(MODE[mode].color, MODE[mode].label),
     );
   }
 
-  function isReadOnly(name: string) {
-    if (SAFE.includes(name)) return true;
-
-    return pi
-      .getAllTools()
-      .some(
-        (tool) => tool.name === name && tool.annotations?.readOnlyHint === true,
-      );
+  function isSafe(name: string) {
+    return (
+      SAFE.includes(name) ||
+      pi
+        .getAllTools()
+        .some(
+          (tool) =>
+            tool.name === name && tool.annotations?.readOnlyHint === true,
+        )
+    );
   }
 
   function readOnly() {
@@ -75,7 +70,7 @@ export default function (pi: ExtensionAPI) {
         .filter(
           (tool) =>
             SAFE.includes(tool.name) ||
-            (active.has(tool.name) && tool.annotations?.readOnlyHint === true),
+            (active.has(tool.name) && isSafe(tool.name)),
         )
         .map((tool) => tool.name),
     );
@@ -89,6 +84,45 @@ export default function (pi: ExtensionAPI) {
     status(ctx);
   }
 
+  function busy(ctx: ExtensionContext) {
+    if (!ctx.isIdle() || ctx.hasPendingMessages()) {
+      ctx.ui.notify("Agent is busy", "warning");
+      return true;
+    }
+
+    return false;
+  }
+
+  function planText(ctx: ExtensionContext) {
+    const branch = ctx.sessionManager.getBranch();
+    const start = branch.findIndex((entry) => entry.id === plan?.start);
+
+    if (start < 0) return "";
+
+    const entry = branch
+      .slice(start + 1)
+      .reverse()
+      .find(
+        (entry) =>
+          entry.type === "message" &&
+          entry.message.role === "assistant" &&
+          entry.message.stopReason === "stop",
+      );
+
+    if (
+      !entry ||
+      entry.type !== "message" ||
+      entry.message.role !== "assistant"
+    )
+      return "";
+
+    return entry.message.content
+      .filter((content) => content.type === "text")
+      .map((content) => content.text)
+      .join("\n")
+      .trim();
+  }
+
   async function select(model: Model, ctx: ExtensionContext) {
     if (ctx.model && modelId(ctx.model) === modelId(model)) return;
 
@@ -100,10 +134,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function toggle(target: ReadMode, args: string, ctx: ExtensionContext) {
-    if (!ctx.isIdle() || ctx.hasPendingMessages()) {
-      ctx.ui.notify("Agent is busy", "warning");
-      return;
-    }
+    if (busy(ctx)) return;
 
     if (target === "chat" && args.trim()) {
       ctx.ui.notify("Usage: /chat", "error");
@@ -111,7 +142,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     if (mode !== "off" && mode !== target) {
-      ctx.ui.notify(`Already in ${LABEL[mode]} mode`, "warning");
+      ctx.ui.notify(`Already in ${MODE[mode].label} mode`, "warning");
       return;
     }
 
@@ -168,7 +199,7 @@ export default function (pi: ExtensionAPI) {
     mode = target;
     readOnly();
     status(ctx);
-    ctx.ui.notify(`${LABEL[target]} mode enabled`, "info");
+    ctx.ui.notify(`${MODE[target].label} mode enabled`, "info");
   }
 
   pi.registerCommand("plan", {
@@ -194,10 +225,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      if (!ctx.isIdle() || ctx.hasPendingMessages()) {
-        ctx.ui.notify("Agent is busy", "warning");
-        return;
-      }
+      if (busy(ctx)) return;
 
       const words = args.trim().split(/\s+/).filter(Boolean);
       const keep = words[0] === "--keep";
@@ -208,38 +236,11 @@ export default function (pi: ExtensionAPI) {
       const fromPlan = mode === "plan";
 
       if (fromPlan) {
+        // mode === "plan" implies plan, but the checker cannot see that invariant.
         if (!plan) return;
 
         if (!keep) {
-          const branch = ctx.sessionManager.getBranch();
-          const startId = plan.start;
-          const start = startId
-            ? branch.findIndex((entry) => entry.id === startId)
-            : -1;
-
-          if (startId && start < 0) {
-            ctx.ui.notify("Planning context changed", "warning");
-            return;
-          }
-
-          const entry = branch
-            .slice(start + 1)
-            .reverse()
-            .find(
-              (entry) =>
-                entry.type === "message" &&
-                entry.message.role === "assistant" &&
-                entry.message.stopReason === "stop",
-            );
-
-          const text =
-            entry?.type === "message" && entry.message.role === "assistant"
-              ? entry.message.content
-                  .filter((content) => content.type === "text")
-                  .map((content) => content.text)
-                  .join("\n")
-                  .trim()
-              : "";
+          const text = planText(ctx);
 
           if (!text) {
             ctx.ui.notify("No completed plan found", "warning");
@@ -340,7 +341,7 @@ ${text}${extra}`;
       return;
     }
 
-    if (!isReadOnly(event.toolName)) {
+    if (!isSafe(event.toolName)) {
       return {
         block: true,
         reason: `${mode} mode: ${event.toolName} disabled`,
@@ -414,7 +415,7 @@ ${text}${extra}`;
       mode = "chat";
       readOnly();
       status(ctx);
-      ctx.ui.notify(`Back to ${LABEL.chat} mode`, "info");
+      ctx.ui.notify(`Back to ${MODE.chat.label} mode`, "info");
       return;
     }
 

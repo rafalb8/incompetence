@@ -10,17 +10,21 @@ export async function availableModels(ctx: ExtensionContext): Promise<Model[]> {
     : ctx.modelRegistry.getAvailable();
 }
 
+function fuzzy(query: string, models: Model[]) {
+  return models.filter((model) =>
+    [modelId(model), model.name ?? ""].some((name) =>
+      name.toLowerCase().includes(query),
+    ),
+  );
+}
+
 export function resolveModel(query: string, models: Model[]): Model {
   const q = query.toLowerCase();
 
   for (const matches of [
     models.filter((model) => modelId(model).toLowerCase() === q),
     models.filter((model) => model.id.toLowerCase() === q),
-    models.filter((model) =>
-      [modelId(model), model.name ?? ""].some((name) =>
-        name.toLowerCase().includes(q),
-      ),
-    ),
+    fuzzy(q, models),
   ]) {
     if (matches.length === 1) return matches[0];
 
@@ -44,12 +48,7 @@ export function completeModels(prefix: string, models: Model[]) {
   const query = (trailing ? "" : (words[position] ?? "")).toLowerCase();
   const previous = words.slice(0, position);
 
-  return models
-    .filter((model) =>
-      [modelId(model), model.name ?? ""].some((name) =>
-        name.toLowerCase().includes(query),
-      ),
-    )
+  return fuzzy(query, models)
     .slice(0, 20)
     .map((model) => ({
       value: [...previous, modelId(model)].join(" ") + " ",
