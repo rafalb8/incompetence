@@ -4,6 +4,12 @@ export type Model = NonNullable<ExtensionContext["model"]>;
 
 export const modelId = (model: Model) => `${model.provider}/${model.id}`;
 
+export async function availableModels(ctx: ExtensionContext): Promise<Model[]> {
+  return ctx.scopedModels.length
+    ? ctx.scopedModels.map(({ model }) => model)
+    : ctx.modelRegistry.getAvailable();
+}
+
 export function resolveModel(query: string, models: Model[]): Model {
   const q = query.toLowerCase();
 
@@ -17,6 +23,7 @@ export function resolveModel(query: string, models: Model[]): Model {
     ),
   ]) {
     if (matches.length === 1) return matches[0];
+
     if (matches.length > 1) {
       throw new Error(
         `Ambiguous model "${query}": ${matches.slice(0, 8).map(modelId).join(", ")}`,

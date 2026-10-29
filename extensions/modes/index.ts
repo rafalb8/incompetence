@@ -2,7 +2,13 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { completeModels, modelId, resolveModel, type Model } from "./models";
+import {
+  availableModels,
+  completeModels,
+  modelId,
+  resolveModel,
+  type Model,
+} from "./models";
 import { PROMPTS, SAFE } from "./prompts";
 
 type ReadMode = "plan" | "chat";
@@ -18,11 +24,12 @@ export default function (pi: ExtensionAPI) {
     | {
         original: Model;
         execute: Model;
-        start: number;
+        start: string | null;
       }
     | undefined;
-  let registry: ExtensionContext["modelRegistry"] | undefined;
-  let handoffFailed = false;
+
+  let completionContext: ExtensionContext | undefined;
+  let handoff: "pending" | "ready" | "failed" = "pending";
 
   function status(ctx: ExtensionContext) {
     ctx.ui.setStatus(
@@ -35,9 +42,29 @@ export default function (pi: ExtensionAPI) {
     );
   }
 
+  function isReadOnly(name: string) {
+    if (SAFE.includes(name)) return true;
+
+    return pi
+      .getAllTools()
+      .some(
+        (tool) => tool.name === name && tool.annotations?.readOnlyHint === true,
+      );
+  }
+
   function readOnly() {
-    const available = new Set(pi.getAllTools().map((tool) => tool.name));
-    pi.setActiveTools(SAFE.filter((name) => available.has(name)));
+    const active = new Set(pi.getActiveTools());
+
+    pi.setActiveTools(
+      pi
+        .getAllTools()
+        .filter(
+          (tool) =>
+            SAFE.includes(tool.name) ||
+            (active.has(tool.name) && tool.annotations?.readOnlyHint === true),
+        )
+        .map((tool) => tool.name),
+    );
   }
 
   function reset(ctx: ExtensionContext) {
@@ -49,17 +76,13 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function select(model: Model, ctx: ExtensionContext) {
-    if (ctx.model && modelId(ctx.model) === modelId(model)) return true;
+    if (ctx.model && modelId(ctx.model) === modelId(model)) return;
 
-    try {
-      if (await pi.setModel(model)) return true;
-    } catch (error) {
-      ctx.ui.notify(String(error), "error");
-      return false;
+    if (!(await pi.setModel(model))) {
+      throw new Error(
+        `Could not activate ${modelId(model)}. Check model credentials and configuration.`,
+      );
     }
-
-    ctx.ui.notify(`Model unavailable: ${modelId(model)}`, "error");
-    return false;
   }
 
   async function toggle(target: ReadMode, args: string, ctx: ExtensionContext) {
@@ -78,9 +101,15 @@ export default function (pi: ExtensionAPI) {
       return;
     }
 
-    // Repeating the active mode command toggles it off.
+    // Repeating the active command toggles the mode off.
     if (mode === target) {
-      if (plan && !(await select(plan.original, ctx))) return;
+      try {
+        if (plan) await select(plan.original, ctx);
+      } catch (error) {
+        ctx.ui.notify(String(error), "error");
+        return;
+      }
+
       reset(ctx);
       ctx.ui.notify("Normal mode restored", "info");
       return;
@@ -93,6 +122,7 @@ export default function (pi: ExtensionAPI) {
       }
 
       const names = args.trim().split(/\s+/).filter(Boolean);
+
       if (names.length > 2) {
         ctx.ui.notify("Usage: /plan [planner] [executor]", "error");
         return;
@@ -101,17 +131,18 @@ export default function (pi: ExtensionAPI) {
       const original = ctx.model;
 
       try {
-        const models = names.length
-          ? await ctx.modelRegistry.getAvailable()
-          : [];
+        const models = names.length ? await availableModels(ctx) : [];
+
         const planner = names[0] ? resolveModel(names[0], models) : original;
+
         const executor = names[1] ? resolveModel(names[1], models) : original;
-        if (!(await select(planner, ctx))) return;
+
+        await select(planner, ctx);
 
         plan = {
           original,
           execute: executor,
-          start: ctx.sessionManager.getBranch().length,
+          start: ctx.sessionManager.getLeafId(),
         };
       } catch (error) {
         ctx.ui.notify(String(error), "error");
@@ -129,7 +160,9 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("plan", {
     description: "Toggle planning with optional planner and executor models",
     getArgumentCompletions: async (prefix) =>
-      registry ? completeModels(prefix, await registry.getAvailable()) : null,
+      completionContext
+        ? completeModels(prefix, await availableModels(completionContext))
+        : null,
     handler: (args, ctx) => toggle("plan", args, ctx),
   });
 
@@ -158,9 +191,19 @@ export default function (pi: ExtensionAPI) {
       if (mode === "plan") {
         if (!plan) return;
 
-        const entry = ctx.sessionManager
-          .getBranch()
-          .slice(plan.start)
+        const branch = ctx.sessionManager.getBranch();
+        const startId = plan.start;
+        const start = startId
+          ? branch.findIndex((entry) => entry.id === startId)
+          : -1;
+
+        if (startId && start < 0) {
+          ctx.ui.notify("Planning context changed", "warning");
+          return;
+        }
+
+        const entry = branch
+          .slice(start + 1)
           .reverse()
           .find(
             (entry) =>
@@ -214,12 +257,13 @@ ${text}${extra}`;
         } catch (error) {
           ctx.ui.notify(String(error), "error");
         }
+
         return;
       }
 
-      // Chat applies changes in the current session, then returns to Chat.
+      // Chat applies in the current session, then returns to Chat.
       mode = "apply";
-      pi.setActiveTools(previous ?? []);
+      if (previous) pi.setActiveTools(previous);
       status(ctx);
 
       try {
@@ -237,58 +281,97 @@ ${text}${extra}`;
   });
 
   pi.on("tool_call", (event) => {
-    if (
-      handoffFailed ||
-      ((mode === "plan" || mode === "chat") && !SAFE.includes(event.toolName))
-    ) {
+    if (handoff === "failed") {
       return {
         block: true,
-        reason: handoffFailed
-          ? "Execution model handoff failed"
-          : `${mode} mode: ${event.toolName} disabled`,
+        terminate: true,
+        reason:
+          "Execution model handoff failed. Return to the planning " +
+          "session, fix model availability, and run /apply again.",
+      };
+    }
+
+    if (mode !== "plan" && mode !== "chat") return;
+
+    if (event.toolName === "recall") {
+      const action = event.input.action;
+
+      const allowed =
+        action === "list" ||
+        (mode === "chat" && (action === "save" || action === "forget"));
+
+      if (!allowed) {
+        return {
+          block: true,
+          reason: `${mode} mode: recall ${String(action)} disabled`,
+        };
+      }
+
+      return;
+    }
+
+    if (!isReadOnly(event.toolName)) {
+      return {
+        block: true,
+        reason: `${mode} mode: ${event.toolName} disabled`,
       };
     }
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    // setup() runs after session_start. The kickoff user message follows
-    // the handoff marker, so inspect the branch rather than just the leaf.
-    const branch = ctx.sessionManager.getBranch();
-    let target: string | undefined;
-
-    for (let i = branch.length - 1; i >= 0; i--) {
-      const entry = branch[i];
-      if (entry.type !== "custom") continue;
-      if (entry.customType === HANDOFF_DONE) break;
-      if (entry.customType === HANDOFF) {
-        if (typeof entry.data === "string") target = entry.data;
-        break;
-      }
+    if (handoff === "failed") {
+      ctx.abort();
+      return;
     }
 
-    if (target) {
-      try {
-        const executor = (await ctx.modelRegistry.getAvailable()).find(
-          (model) => modelId(model) === target,
-        );
-        if (!executor || !(await select(executor, ctx))) {
-          throw new Error(`Execution model unavailable: ${target}`);
+    // Check the new session's handoff once, after setup().
+    if (handoff === "pending") {
+      handoff = "ready";
+
+      const branch = ctx.sessionManager.getBranch();
+      let target: string | undefined;
+
+      for (let i = branch.length - 1; i >= 0; i--) {
+        const entry = branch[i];
+        if (entry.type !== "custom") continue;
+
+        if (entry.customType === HANDOFF_DONE) break;
+
+        if (entry.customType === HANDOFF) {
+          if (typeof entry.data === "string") target = entry.data;
+          break;
         }
-        pi.appendEntry(HANDOFF_DONE, target);
-        handoffFailed = false;
-      } catch (error) {
-        handoffFailed = true;
-        ctx.ui.notify(String(error), "error");
-        ctx.abort();
+      }
+
+      if (target) {
+        try {
+          const executor = (await ctx.modelRegistry.getAvailable()).find(
+            (model) => modelId(model) === target,
+          );
+
+          if (!executor) {
+            throw new Error(`Execution model not found: ${target}`);
+          }
+
+          await select(executor, ctx);
+          pi.appendEntry(HANDOFF_DONE, target);
+        } catch (error) {
+          handoff = "failed";
+          ctx.ui.notify(String(error), "error");
+          ctx.abort();
+          return;
+        }
       }
     }
 
-    if (mode === "off") return;
-    return { systemPrompt: `${event.systemPrompt}\n\n${PROMPTS[mode]}` };
+    if (mode !== "off") {
+      event.systemPromptOptions.sections.modes = PROMPTS[mode];
+    }
   });
 
   pi.on("agent_settled", (_event, ctx) => {
     if (mode !== "apply") return;
+
     mode = "chat";
     readOnly();
     status(ctx);
@@ -296,10 +379,12 @@ ${text}${extra}`;
   });
 
   pi.on("model_select", (_event, ctx) => status(ctx));
+
   pi.on("session_shutdown", (_event, ctx) => reset(ctx));
+
   pi.on("session_start", (_event, ctx) => {
-    registry = ctx.modelRegistry;
-    handoffFailed = false;
+    completionContext = ctx;
+    handoff = "pending";
     reset(ctx);
   });
 }

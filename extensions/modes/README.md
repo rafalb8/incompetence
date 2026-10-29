@@ -1,39 +1,48 @@
 # Pi Modes extension
 
-Read-only **Plan** and **Chat** modes with `/apply`, plus optional planning/execution model selection and native `/plan` model suggestions.
+Read-only **Plan** and **Chat** modes with `/apply`, optional planning/execution model selection, and native model autocomplete.
 
 ## Commands
 
-| Command | Planning model | Model used by Plan `/apply` |
+| Command | Planning model | Execution model |
 |---|---|---|
 | `/plan` | Current | Current |
-| `/plan plan_model` | `plan_model` | Model active before `/plan` |
-| `/plan plan_model act_model` | `plan_model` | `act_model` |
+| `/plan opus` | Opus | Original model |
+| `/plan opus coder` | Opus | Coder |
 
-`/plan` only toggles Plan mode; its optional arguments are **model names**, never a task prompt. Autocomplete works for both model positions and inserts `provider/model` names. Names must match a unique available model.
+- `/plan` enters read-only planning. Send the planning request separately.
+- `/chat` enters read-only coding discussion.
+- `/apply` in Plan mode creates a fresh session using the execution model.
+- `/apply` in Chat mode implements changes in the current session, then returns to Chat.
+- `/apply <instructions>` adds execution instructions.
+- Repeating `/plan` or `/chat` toggles the active mode off.
+- Direct Plan ↔ Chat switching is not supported.
 
-- **Plan:** read-only (`read`, `grep`, `find`, `ls`). Send your planning request as a separate message. `/apply` starts a **new session**, with the selected execution model, and sends the most recent completed assistant reply from the current planning period as the approved plan.
-- **Chat:** `/chat` enters read-only coding discussion. `/apply` implements the latest agreed changes in the **same session**, then returns to Chat mode.
-- Repeating the active `/plan` or `/chat` toggles it off. Exiting Plan restores the original model. **Plan ↔ Chat direct switching is not allowed.**
-- `/apply optional instructions` appends instructions to the implementation request.
+Plan accepts at most two model arguments and no prompt text.
 
-Example:
+Model completion inserts full `provider/model` identifiers. Suggestions respect scoped models when configured.
+
+## Example
 
 ```text
-/plan opus sonnet
-> Plan a minimal refactor of the parser.
+/plan opus coder
+Plan a minimal refactor of the parser.
 /apply
 
 /chat
-> Should we simplify error handling?
+Should we simplify error handling?
 /apply
 ```
 
-Model names such as `opus` and `sonnet` are examples, not hardcoded aliases. The model registry determines which names are available.
-
 ## Notes
 
-- Plan's selected execution model is captured when entering Plan mode, even if you manually change the planning model afterward.
-- If the handoff to the execution model fails, the extension requests an abort and blocks tool calls instead of silently allowing edits on the wrong model. Exact abort behavior depends on the Pi runtime.
-- Modes are intentionally **session-local**. Session switches and reloads clear the temporary mode state.
-- The tool allowlist is for workflow control, not a security sandbox.
+- With one model argument, the original model is used for execution.
+- With two arguments, the second model is used for execution.
+- Exiting Plan without applying restores the original model.
+- Manually switching models during planning does not change the execution model.
+- Plan `/apply` uses the latest completed assistant response from the current planning period. Finish planning with a self-contained plan.
+- Plan and Chat allow built-in read-only tools (`read`, `grep`, `find`, `ls`) and active tools explicitly annotated with `readOnlyHint: true`.
+- Read-only annotations are tool-provided hints, not verified guarantees. This restriction is workflow control, not a security sandbox.
+- If the execution-model handoff fails, tool calls are blocked and the turn is aborted where supported. Return to the planning session and retry after fixing model availability.
+- Modes are session-local. Session switches and reloads clear temporary mode state.
+```
