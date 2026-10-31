@@ -1,10 +1,12 @@
 export const SAFE = ["read", "grep", "find", "ls"];
 
+export const PLAN_SECTION = "plan";
+
 export const PROMPTS = {
-  plan: `PLAN MODE: Read-only. Investigate and produce a concise,
-actionable implementation plan with verification steps.
-Keep each revised plan self-contained so it can be executed
-in a fresh session. Do not edit files. Wait for /apply.`,
+  plan: `PLAN MODE: Read-only; edits are blocked. Investigate, then end
+every turn with the current full plan: numbered steps, exact paths
+and symbols, verification commands. /apply executes the newest plan
+in a fresh session; keep it minimal and self-contained.`,
 
   chat: `CHAT MODE: Read-only coding chat. Discuss code naturally.
 When suggesting changes, show minimal, source-grounded diffs

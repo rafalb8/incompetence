@@ -47,7 +47,10 @@ Should we simplify error handling?
 - Read-only annotations are tool-provided hints, not verified guarantees. This restriction is workflow control, not a security sandbox.
 - If the execution-model handoff fails, tool calls are blocked and the turn is aborted where supported. Return to the planning session and retry after fixing model availability.
 - Modes are session-local. Session switches and reloads clear temporary mode state.
-- Chat `/apply` and Plan `/apply --keep` run in the current session; the plan text is not repeated.
+- Chat `/apply` and Plan `/apply --keep` run in the current session; the kickoff message does not repeat the plan text.
+- The newest completed plan is kept as a `<plan>` section of the system prompt during Plan and Apply, so the model always sees the current plan. Exploratory turns repeat it, plus the section copy.
+- The `<plan>` section survives compaction: the plan is re-derived from the full session branch on every run, so the section lags one run behind a plan written in the run that just ran (which is what `/apply` picks up).
+- Plan `/apply` hands that plan to the execution session inside the `HANDOFF` entry (`{ model, plan }`); the `<plan>` section is dropped when Apply settles.
 - With `--keep`, the execution model is switched in the current session and the original model is restored when the turn settles.
 - Footer status always shows the active mode, colored with theme tokens: `▶️ Normal` (blue), `📝 Plan` (amber), `💬 Chat` (violet), `🔨 Apply` (green). In Plan mode the planner and execution models follow (`📝 Plan opus → gpt-5-coder`); ids omit the provider prefix.
 - Plan `/apply` (without `--keep`) reports `🔨 Apply` in the new session while it works and returns to `▶️ Normal` when the run settles; the executor model is kept in the new session, the planner model is restored only with `--keep`.

@@ -9,7 +9,7 @@ import {
   resolveModel,
   type Model,
 } from "./models";
-import { PROMPTS, SAFE } from "./prompts";
+import { PROMPTS, PLAN_SECTION, SAFE } from "./prompts";
 
 type ReadMode = "plan" | "chat";
 type Mode = "off" | ReadMode | "apply";
@@ -36,6 +36,8 @@ export default function (pi: ExtensionAPI) {
     | undefined;
 
   let applyPlan = false;
+  let savedPlan = "";
+  let handoffPlan = "";
 
   let completionContext: ExtensionContext | undefined;
   let handoff: "pending" | "ready" | "failed" = "pending";
@@ -81,6 +83,7 @@ export default function (pi: ExtensionAPI) {
     previous = undefined;
     plan = undefined;
     mode = "off";
+    savedPlan = "";
     status(ctx);
   }
 
@@ -265,7 +268,7 @@ ${text}${extra}`;
             const result = await ctx.newSession({
               ...(parent ? { parentSession: parent } : {}),
               setup: async (sm) => {
-                sm.appendCustomEntry(HANDOFF, executor);
+                sm.appendCustomEntry(HANDOFF, { model: executor, plan: text });
               },
               withSession: async (next) => {
                 await next.sendUserMessage(kickoff);
@@ -369,7 +372,17 @@ ${text}${extra}`;
         if (entry.customType === HANDOFF_DONE) break;
 
         if (entry.customType === HANDOFF) {
-          if (typeof entry.data === "string") target = entry.data;
+          const data = entry.data;
+
+          if (typeof data === "string") target = data;
+
+          if (data !== null && typeof data === "object" && !Array.isArray(data)) {
+            const payload = data as { model?: string; plan?: string };
+
+            target = String(payload.model ?? "");
+            handoffPlan = String(payload.plan ?? "");
+          }
+
           break;
         }
       }
@@ -381,6 +394,7 @@ ${text}${extra}`;
         // as an execution session, and HANDOFF_DONE marks where it was consumed.
         mode = "apply";
         applyPlan = true;
+        savedPlan = handoffPlan;
         status(ctx);
 
         try {
@@ -406,6 +420,16 @@ ${text}${extra}`;
     if (mode !== "off") {
       event.systemPromptOptions.sections.modes = PROMPTS[mode];
     }
+
+    if (mode === "plan" && plan) {
+      const text = planText(ctx);
+      if (text) savedPlan = text;
+    }
+
+    if ((mode === "plan" || mode === "apply") && savedPlan) {
+      event.systemPromptOptions.sections[PLAN_SECTION] =
+        `Approved plan. It stays authoritative if the conversation was compressed:\n\n${savedPlan}`;
+    } else delete event.systemPromptOptions.sections[PLAN_SECTION];
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
@@ -436,6 +460,7 @@ ${text}${extra}`;
   pi.on("session_start", (_event, ctx) => {
     completionContext = ctx;
     handoff = "pending";
+    handoffPlan = "";
     reset(ctx);
   });
 }
