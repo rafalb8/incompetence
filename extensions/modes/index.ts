@@ -6,7 +6,10 @@ import {
   availableModels,
   completeModels,
   modelId,
+  parseToken,
+  parseThinking,
   resolveModel,
+  type Level,
   type Model,
 } from "./models";
 import { PROMPTS, PLAN_SECTION, SAFE } from "./prompts";
@@ -24,6 +27,10 @@ const MODE = {
   apply: { label: "🔨 Apply", color: "success" },
 } as const;
 
+function tag(id: string | undefined, level: Level) {
+  return id ? (level === "off" ? id : `${id}:${level}`) : "?";
+}
+
 export default function (pi: ExtensionAPI) {
   let mode: Mode = "off";
   let previous: string[] | undefined;
@@ -32,6 +39,8 @@ export default function (pi: ExtensionAPI) {
         original: Model;
         execute: Model;
         start: string | null;
+        originalLevel: Level;
+        executeLevel: Level | undefined;
       }
     | undefined;
 
@@ -43,12 +52,19 @@ export default function (pi: ExtensionAPI) {
   let handoff: "pending" | "ready" | "failed" = "pending";
 
   function status(ctx: ExtensionContext) {
-    ctx.ui.setStatus(
-      "modes",
-      mode === "plan" && plan
-        ? `${ctx.ui.theme.fg(MODE.plan.color, MODE.plan.label)} ${ctx.model?.id ?? "?"} → ${plan.execute.id}`
-        : ctx.ui.theme.fg(MODE[mode].color, MODE[mode].label),
-    );
+    const label = MODE[mode];
+    let text = ctx.ui.theme.fg(label.color, label.label);
+
+    if (mode === "plan" && plan) {
+      const level = pi.getThinkingLevel();
+      const from = tag(ctx.model?.id, level);
+      const to = plan.executeLevel ? tag(plan.execute.id, plan.executeLevel) : plan.execute.id;
+      const switching = ctx.model?.id !== plan.execute.id || (plan.executeLevel ?? level) !== level;
+
+      text += switching ? ` ${from} → ${to}` : ` ${from}`;
+    }
+
+    ctx.ui.setStatus("modes", text);
   }
 
   function isSafe(name: string) {
@@ -136,6 +152,21 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  function setThinking(level: Level, ctx: ExtensionContext) {
+    pi.setThinkingLevel(level);
+
+    const applied = pi.getThinkingLevel();
+
+    if (applied !== level) ctx.ui.notify(`Thinking level ${level} unavailable; using ${applied}`, "warning");
+  }
+
+  async function restore(ctx: ExtensionContext) {
+    if (!plan) return;
+
+    await select(plan.original, ctx);
+    setThinking(plan.originalLevel, ctx);
+  }
+
   async function toggle(target: ReadMode, args: string, ctx: ExtensionContext) {
     if (busy(ctx)) return;
 
@@ -152,7 +183,7 @@ export default function (pi: ExtensionAPI) {
     // Repeating the active command toggles the mode off.
     if (mode === target) {
       try {
-        if (plan) await select(plan.original, ctx);
+        await restore(ctx);
       } catch (error) {
         ctx.ui.notify(String(error), "error");
         return;
@@ -172,25 +203,34 @@ export default function (pi: ExtensionAPI) {
       const names = args.trim().split(/\s+/).filter(Boolean);
 
       if (names.length > 2) {
-        ctx.ui.notify("Usage: /plan [planner] [executor]", "error");
+        ctx.ui.notify("Usage: /plan [planner[:level]] [executor[:level]]", "error");
         return;
       }
 
+      const slots = names.map((name) => parseToken(name));
       const original = ctx.model;
+      const originalLevel = pi.getThinkingLevel();
 
       try {
-        const models = names.length ? await availableModels(ctx) : [];
+        const models = slots.some((slot) => slot.query) ? await availableModels(ctx) : [];
 
-        const planner = names[0] ? resolveModel(names[0], models) : original;
+        const plannerQuery = slots[0]?.query ?? "";
+        const executorQuery = slots[1]?.query ?? "";
 
-        const executor = names[1] ? resolveModel(names[1], models) : original;
+        const planner = plannerQuery ? resolveModel(plannerQuery, models) : original;
+        const executor = executorQuery ? resolveModel(executorQuery, models) : original;
+        const plannerLevel = slots[0]?.level;
 
         await select(planner, ctx);
+
+        if (plannerLevel) setThinking(plannerLevel, ctx);
 
         plan = {
           original,
           execute: executor,
           start: ctx.sessionManager.getLeafId(),
+          originalLevel,
+          executeLevel: slots[1]?.level,
         };
       } catch (error) {
         ctx.ui.notify(String(error), "error");
@@ -263,12 +303,13 @@ ${text}${extra}`;
 
           const parent = ctx.sessionManager.getSessionFile();
           const executor = modelId(plan.execute);
+          const level = plan.executeLevel;
 
           try {
             const result = await ctx.newSession({
               ...(parent ? { parentSession: parent } : {}),
               setup: async (sm) => {
-                sm.appendCustomEntry(HANDOFF, { model: executor, plan: text });
+                sm.appendCustomEntry(HANDOFF, { model: executor, plan: text, thinking: level });
               },
               withSession: async (next) => {
                 await next.sendUserMessage(kickoff);
@@ -287,6 +328,7 @@ ${text}${extra}`;
 
         try {
           await select(plan.execute, ctx);
+          if (plan.executeLevel) setThinking(plan.executeLevel, ctx);
         } catch (error) {
           ctx.ui.notify(String(error), "error");
           return;
@@ -364,6 +406,7 @@ ${text}${extra}`;
 
       const branch = ctx.sessionManager.getBranch();
       let target: string | undefined;
+      let handoffThinking: Level | undefined;
 
       for (let i = branch.length - 1; i >= 0; i--) {
         const entry = branch[i];
@@ -377,10 +420,11 @@ ${text}${extra}`;
           if (typeof data === "string") target = data;
 
           if (data !== null && typeof data === "object" && !Array.isArray(data)) {
-            const payload = data as { model?: string; plan?: string };
+            const payload = data as { model?: string; plan?: string; thinking?: string };
 
             target = String(payload.model ?? "");
             handoffPlan = String(payload.plan ?? "");
+            handoffThinking = parseThinking(String(payload.thinking ?? ""));
           }
 
           break;
@@ -407,6 +451,7 @@ ${text}${extra}`;
           }
 
           await select(executor, ctx);
+          if (handoffThinking) setThinking(handoffThinking, ctx);
           pi.appendEntry(HANDOFF_DONE, target);
         } catch (error) {
           handoff = "failed";
@@ -444,7 +489,7 @@ ${text}${extra}`;
     }
 
     try {
-      if (plan) await select(plan.original, ctx);
+      await restore(ctx);
     } catch (error) {
       ctx.ui.notify(String(error), "error");
     }
@@ -454,6 +499,8 @@ ${text}${extra}`;
   });
 
   pi.on("model_select", (_event, ctx) => status(ctx));
+
+  pi.on("thinking_level_select", (_event, ctx) => status(ctx));
 
   pi.on("session_shutdown", (_event, ctx) => reset(ctx));
 
