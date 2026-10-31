@@ -1,4 +1,5 @@
 import type {
+  AgentActivityOutcome,
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
@@ -47,6 +48,8 @@ export default function (pi: ExtensionAPI) {
   let applyPlan = false;
   let savedPlan = "";
   let handoffPlan = "";
+
+  let runOutcome: AgentActivityOutcome = "completed";
 
   let completionContext: ExtensionContext | undefined;
   let handoff: "pending" | "ready" | "failed" = "pending";
@@ -395,6 +398,8 @@ ${text}${extra}`;
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
+    runOutcome = "completed";
+
     if (handoff === "failed") {
       ctx.abort();
       return;
@@ -477,8 +482,16 @@ ${text}${extra}`;
     } else delete event.systemPromptOptions.sections[PLAN_SECTION];
   });
 
-  pi.on("agent_settled", async (_event, ctx) => {
+  pi.on("agent_before_settle", (event) => {
+    runOutcome = event.outcome;
+  });
+
+  pi.on("agent_settled", async (event, ctx) => {
     if (mode !== "apply") return;
+
+    // The run did not complete (provider error, overflow abort, Escape): keep
+    // Apply mode and the saved plan so a continuation still sees <plan>.
+    if (event.aborted || runOutcome !== "completed") return;
 
     if (!applyPlan) {
       mode = "chat";
