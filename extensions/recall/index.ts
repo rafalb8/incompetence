@@ -13,8 +13,12 @@ export default function (pi: ExtensionAPI) {
     const trusted = ctx.isProjectTrusted();
     const store = await load(p, trusted);
     const memory = memoryText(store, p, trusted);
-    if (memory) options.sections.recall_memory = memory;
-    else delete options.sections.recall_memory;
+    if (memory) {
+      options.sections.recall_memory = memory;
+      options.promptGuidelines.push(
+        "Check <recall_memory> and follow any saved memory that applies to the current task.",
+      );
+    } else delete options.sections.recall_memory;
     if (store.errors.length && ctx.hasUI)
       ctx.ui.notify(`Recall: ${store.errors.join("; ")}`, "warning");
   });
