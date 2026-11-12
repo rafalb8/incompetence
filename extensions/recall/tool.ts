@@ -7,6 +7,7 @@ import {
   load,
   normalize,
   paths,
+  problems,
   token,
   writeFile,
   type Memory,
@@ -21,7 +22,7 @@ const result = (text: string) => ({
   details: {},
 });
 const warnings = (s: Store) =>
-  s.errors.length ? `Unavailable memory files:\n${s.errors.join("\n")}\n` : "";
+  problems(s).length ? `Memory file problems:\n${problems(s).join("\n")}\n` : "";
 
 function page(entries: Memory[], offset: number): string {
   if (!entries.length) return "No saved memories.";
@@ -106,6 +107,11 @@ export function registerRecallTool(pi: ExtensionAPI) {
               warnings(store) +
                 "Memory not found or scope unavailable; nothing changed.",
             );
+          // Rewriting would silently delete the lines that were ignored on read.
+          if (store.skipped[mem.scope])
+            return result(
+              warnings(store) + "Forget blocked until this file is repaired; no change.",
+            );
           await writeFile(
             p[mem.scope],
             store[mem.scope].filter((m) => m.id !== mem.id),
@@ -114,7 +120,7 @@ export function registerRecallTool(pi: ExtensionAPI) {
         }
 
         // A save must inspect both scopes. Missing/corrupt files cannot be mistaken for empty ones.
-        if (store.errors.length)
+        if (problems(store).length)
           return result(
             warnings(store) +
               "Save blocked until these files are repaired; no change.",

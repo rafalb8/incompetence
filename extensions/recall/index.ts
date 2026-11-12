@@ -1,8 +1,11 @@
 /** Recall — explicit memory writes, compact automatic recall for Pi. */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { all, load, paths, writeFile } from "./store.ts";
+import { all, load, paths, problems, writeFile } from "./store.ts";
 import { memoryText } from "./prompt.ts";
 import { registerRecallTool } from "./tool.ts";
+
+const GUIDELINE =
+  "Check <recall_memory> and follow any saved memory that applies to the current task.";
 
 export default function (pi: ExtensionAPI) {
   registerRecallTool(pi);
@@ -13,14 +16,17 @@ export default function (pi: ExtensionAPI) {
     const trusted = ctx.isProjectTrusted();
     const store = await load(p, trusted);
     const memory = memoryText(store, p, trusted);
+    // Idempotent: the guidelines array may be reused between runs.
+    const at = options.promptGuidelines.indexOf(GUIDELINE);
     if (memory) {
       options.sections.recall_memory = memory;
-      options.promptGuidelines.push(
-        "Check <recall_memory> and follow any saved memory that applies to the current task.",
-      );
-    } else delete options.sections.recall_memory;
-    if (store.errors.length && ctx.hasUI)
-      ctx.ui.notify(`Recall: ${store.errors.join("; ")}`, "warning");
+      if (at < 0) options.promptGuidelines.push(GUIDELINE);
+    } else {
+      delete options.sections.recall_memory;
+      if (at >= 0) options.promptGuidelines.splice(at, 1);
+    }
+    if (problems(store).length && ctx.hasUI)
+      ctx.ui.notify(`Recall: ${problems(store).join("; ")}`, "warning");
   });
 
   pi.registerCommand("recall", {
@@ -41,6 +47,13 @@ export default function (pi: ExtensionAPI) {
             ctx.ui.notify("Memory not found or scope unavailable.", "warning");
             return;
           }
+          if (store.skipped[mem.scope]) {
+            ctx.ui.notify(
+              `${store.skipped[mem.scope]} Forget blocked; no change.`,
+              "warning",
+            );
+            return;
+          }
           await writeFile(
             p[mem.scope],
             store[mem.scope].filter((m) => m.id !== mem.id),
@@ -49,8 +62,8 @@ export default function (pi: ExtensionAPI) {
           return;
         }
         const entries = all(store);
-        const header = store.errors.length
-          ? `Unavailable files:\n${store.errors.join("\n")}\n`
+        const header = problems(store).length
+          ? `Memory file problems:\n${problems(store).join("\n")}\n`
           : "";
         const body = entries.length
           ? entries.map((m) => `[${m.id}] (${m.scope}) ${m.text}`).join("\n")
