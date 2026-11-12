@@ -6,7 +6,7 @@ When creating or improving AGENTS.md:
 - Include only project-specific facts you verified by inspection: build and test commands, entry points, layout, conventions, generated or read-only paths.
 - Prefer exact commands, paths, and names over prose. Never guess or restate general coding advice.
 - Do not duplicate guidance already present in other context files.
-- Keep the file under 100 lines; make the smallest edit that adds real value.
+- Keep the file under 40 lines: it is sent on every turn, so each line costs context. Make the smallest edit that adds real value.
 `.trim();
 
 export const task = (root: string, target: string, existing: boolean) =>
