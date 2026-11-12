@@ -18,7 +18,7 @@
 - Import sibling modules with the `.ts` extension: `import { load } from "./store.ts";`. No build step, no `tsconfig.json`: Pi loads TS directly through `jiti`.
 - Keep types and helpers in separate files; import types with `type Foo` inside the import list.
 - 2-space indentation, double quotes, semicolons, `function` declarations.
-- Put a `README.md` in the extension directory documenting commands, behavior, and limitations (`modes`, `pideny`, `recall` have one; `init` does not).
+- Put a `README.md` in the extension directory documenting commands, behavior, and limitations (`init`, `modes`, `pideny`, `recall` all have one).
 
 ## package.json rules
 
