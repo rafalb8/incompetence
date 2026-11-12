@@ -7,7 +7,8 @@
   - `modes` — `/plan`, `/chat`, `/apply`; blocks `tool_call` outside the allowed set.
   - `pideny` — `tool_call` handler that blocks calls using `.pideny` rule files (`tool:` and `file:` prefixes, gitignore semantics).
   - `recall` — model tool `recall` + `/recall` command; reads/writes `memory.md` in the agent dir (global) and `<repo>/.pi/memory.md` (project).
-- `extensions/<name>/<helper>.ts` — internal modules (`prompt.ts`, `store.ts`, `tool.ts`, `models.ts`, `prompts.ts`, `policy.ts`, `shell.ts`).
+  - `trim` — `tool_result` handler that caps text tool output (default 6000 chars, `PI_TRIM_MAX_CHARS`; `0` disables).
+- `extensions/<name>/<helper>.ts` — internal modules (`prompt.ts`, `store.ts`, `tool.ts`, `models.ts`, `prompts.ts`, `policy.ts`, `shell.ts`, `readonly-bash.ts`, `truncate.ts`).
 - `skills/<name>/SKILL.md` — skill definitions (`primal`).
 - No `prompts/` or `themes/` directories exist.
 
@@ -18,7 +19,7 @@
 - Import sibling modules with the `.ts` extension: `import { load } from "./store.ts";`. No build step, no `tsconfig.json`: Pi loads TS directly through `jiti`.
 - Keep types and helpers in separate files; import types with `type Foo` inside the import list.
 - 2-space indentation, double quotes, semicolons, `function` declarations.
-- Put a `README.md` in the extension directory documenting commands, behavior, and limitations (`init`, `modes`, `pideny`, `recall` all have one).
+- Put a `README.md` in the extension directory documenting commands, behavior, and limitations (`init`, `modes`, `pideny`, `recall`, `trim` all have one).
 
 ## package.json rules
 
