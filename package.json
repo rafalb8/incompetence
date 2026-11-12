@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "keywords": [],
+  "scripts": {
+    "test": "node --test \"extensions/**/*.test.ts\""
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
   },

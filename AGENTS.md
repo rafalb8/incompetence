@@ -27,8 +27,9 @@
 
 ## Verification
 
-- The repo has no build, test, lint, or typecheck configuration; nothing here is checked automatically.
-- Extensions are validated only at load time. Try one without installing: `pi --extension ./extensions/recall/index.ts` (see pi `docs/extensions.md`).
+- No build, lint, or typecheck configuration. Unit tests cover only modules with no runtime import of the host package: `npm test` (`node --test` on `extensions/**/*.test.ts`, needs Node 22.18+ for TS type stripping).
+- Tests live next to the module as `<name>.test.ts`; do not import `store.ts`/`prompt.ts` from tests (they load `@earendil-works/pi-coding-agent` at runtime).
+- Extensions are otherwise validated only at load time. Try one without installing: `pi --extension ./extensions/recall/index.ts` (see pi `docs/extensions.md`).
 - Read pi docs at the install location before using an API: `docs/extensions.md`, `docs/packages.md`, `docs/skills.md`; exact event/tool types live in `packages/coding-agent/src/core/extensions/types.ts` upstream.
 
 ## Notes
