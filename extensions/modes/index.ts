@@ -39,6 +39,8 @@ export default function (pi: ExtensionAPI) {
   let plan:
     | {
         original: Model;
+        planner: Model;
+        plannerLevel: Level;
         execute: Model;
         start: string | null;
         originalLevel: Level;
@@ -117,30 +119,34 @@ export default function (pi: ExtensionAPI) {
     return false;
   }
 
-  function planText(ctx: ExtensionContext) {
+  function assistantMessages(ctx: ExtensionContext) {
     const branch = ctx.sessionManager.getBranch();
     const start = branch.findIndex((entry) => entry.id === plan?.start);
 
-    if (start < 0) return "";
+    if (start < 0) return [];
 
-    const entry = branch
+    return branch
       .slice(start + 1)
-      .reverse()
-      .find(
-        (entry) =>
-          entry.type === "message" &&
-          entry.message.role === "assistant" &&
-          entry.message.stopReason === "stop",
+      .flatMap((entry) =>
+        entry.type === "message" && entry.message.role === "assistant"
+          ? [entry.message]
+          : [],
       );
+  }
 
-    if (
-      !entry ||
-      entry.type !== "message" ||
-      entry.message.role !== "assistant"
-    )
-      return "";
+  /** True when the newest assistant reply hit the output limit, so any plan in it is cut off. */
+  function planTruncated(ctx: ExtensionContext) {
+    return assistantMessages(ctx).at(-1)?.stopReason === "length";
+  }
 
-    return entry.message.content
+  function planText(ctx: ExtensionContext) {
+    const message = assistantMessages(ctx)
+      .reverse()
+      .find((message) => message.stopReason === "stop");
+
+    if (!message) return "";
+
+    return message.content
       .filter((content) => content.type === "text")
       .map((content) => content.text)
       .join("\n")
@@ -236,6 +242,8 @@ export default function (pi: ExtensionAPI) {
 
         plan = {
           original,
+          planner,
+          plannerLevel: pi.getThinkingLevel(),
           execute: executor,
           start: ctx.sessionManager.getLeafId(),
           originalLevel,
@@ -290,6 +298,14 @@ export default function (pi: ExtensionAPI) {
       if (fromPlan) {
         // mode === "plan" implies plan, but the checker cannot see that invariant.
         if (!plan) return;
+
+        if (planTruncated(ctx)) {
+          ctx.ui.notify(
+            "The last reply stopped at the output limit, so the plan is cut off. Ask for a shorter plan, then run /apply again.",
+            "warning",
+          );
+          return;
+        }
 
         if (!keep) {
           const text = planText(ctx);
@@ -359,6 +375,17 @@ ${text}${extra}`;
       } catch (error) {
         mode = fromPlan ? "plan" : "chat";
         readOnly();
+
+        // --keep already switched to the execution model; go back to the planner.
+        if (fromPlan && plan) {
+          try {
+            await select(plan.planner, ctx);
+            setThinking(plan.plannerLevel, ctx);
+          } catch (restoreError) {
+            ctx.ui.notify(String(restoreError), "error");
+          }
+        }
+
         status(ctx);
         ctx.ui.notify(String(error), "error");
       }
