@@ -72,10 +72,44 @@ export function shellCommands(raw: string): {
 
   if (quote) uncertain = true;
   end();
-  return {
-    commands: groups.map((parts) => unwrap(parts).join(" ")),
-    uncertain,
-  };
+
+  const commands: string[] = [];
+
+  for (const parts of groups) {
+    const words = unwrap(parts);
+
+    commands.push(words.join(" "));
+
+    // `sh -c "rm x"` and `eval "rm x"` run a script: check what it runs too.
+    const script = embeddedScript(words);
+
+    if (script !== undefined) {
+      const inner = shellCommands(script);
+
+      commands.push(...inner.commands);
+      if (inner.uncertain) uncertain = true;
+    }
+  }
+
+  return { commands, uncertain };
+}
+
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash"]);
+const RUN_AS_OPTIONS = new Set(["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-r", "-t", "-U", "-T"]);
+const XARGS_OPTIONS = new Set([
+  "-I", "-n", "-P", "-s", "-L", "-d", "-E", "-a", "-J",
+  "--max-args", "--max-procs", "--delimiter", "--arg-file",
+]);
+
+function embeddedScript(words: string[]): string | undefined {
+  const [command = "", ...args] = words;
+
+  if (command === "eval") return args.join(" ") || undefined;
+  if (!SHELLS.has(command)) return undefined;
+
+  const at = args.findIndex((arg) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg));
+
+  return at >= 0 ? args[at + 1] : undefined;
 }
 
 function unwrap(original: string[]): string[] {
@@ -131,6 +165,25 @@ function unwrap(original: string[]): string[] {
       let i = 1;
       while (words[i] === "-p") i++;
       if (words[i] === "--") i++;
+      words = words.slice(i);
+    } else if (command === "sudo" || command === "doas") {
+      let i = 1;
+      while (i < words.length && words[i].startsWith("-")) {
+        const option = words[i++];
+        if (option === "--") break;
+        if (RUN_AS_OPTIONS.has(option)) i++;
+      }
+      words = words.slice(i);
+    } else if (command === "nohup" || command === "exec" || command === "builtin") {
+      words = words.slice(words[1] === "--" ? 2 : 1);
+    } else if (command === "xargs") {
+      let i = 1;
+      while (i < words.length && words[i].startsWith("-")) {
+        const option = words[i++];
+        if (option === "--") break;
+        if (XARGS_OPTIONS.has(option)) i++;
+      }
+      if (i >= words.length) break; // bare xargs runs echo
       words = words.slice(i);
     } else {
       break;

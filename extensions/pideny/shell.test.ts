@@ -55,6 +55,35 @@ test("real redirections stay uncertain", () => {
   }
 });
 
+test("sees the script inside sh -c and eval", () => {
+  assert.deepEqual(shellCommands('sh -c "rm x"').commands, ["sh -c rm x", "rm x"]);
+  assert.ok(shellCommands("bash -lc 'git push; rm x'").commands.includes("rm x"));
+  assert.ok(shellCommands('eval "rm x"').commands.includes("rm x"));
+  assert.ok(shellCommands(`bash -c 'sh -c "rm x"'`).commands.includes("rm x"));
+});
+
+test("an uncertain embedded script makes the whole command uncertain", () => {
+  assert.equal(shellCommands("bash -c 'echo $(rm x)'").uncertain, true);
+  assert.equal(shellCommands("bash -c 'git status'").uncertain, false);
+});
+
+test("a shell without -c is not unwrapped", () => {
+  assert.deepEqual(shellCommands("bash script.sh").commands, ["bash script.sh"]);
+});
+
+test("unwraps sudo, doas, nohup and exec", () => {
+  assert.deepEqual(shellCommands("sudo -u root rm x").commands, ["rm x"]);
+  assert.deepEqual(shellCommands("doas -- rm x").commands, ["rm x"]);
+  assert.deepEqual(shellCommands("nohup rm x").commands, ["rm x"]);
+  assert.deepEqual(shellCommands("exec -- rm x").commands, ["rm x"]);
+});
+
+test("unwraps xargs and its options", () => {
+  assert.deepEqual(shellCommands("git ls-files | xargs rm").commands, ["git ls-files", "rm"]);
+  assert.deepEqual(shellCommands("xargs -n 1 -P 4 rm -f").commands, ["rm -f"]);
+  assert.deepEqual(shellCommands("xargs").commands, ["xargs"]);
+});
+
 test("redirections are stripped from the recognized command", () => {
   assert.deepEqual(shellCommands("git log 2>&1 | head").commands, ["git log", "head"]);
 });
