@@ -12,8 +12,9 @@ import {
   resolveModel,
   type Level,
   type Model,
-} from "./models";
-import { PROMPTS, PLAN_SECTION, SAFE } from "./prompts";
+} from "./models.ts";
+import { PROMPTS, PLAN_SECTION, SAFE } from "./prompts.ts";
+import { bashDenial } from "./readonly-bash.ts";
 
 type ReadMode = "plan" | "chat";
 type Mode = "off" | ReadMode | "apply";
@@ -91,7 +92,8 @@ export default function (pi: ExtensionAPI) {
         .filter(
           (tool) =>
             SAFE.includes(tool.name) ||
-            (active.has(tool.name) && isSafe(tool.name)),
+            // bash stays visible; the tool_call handler limits it to read-only commands.
+            (active.has(tool.name) && (isSafe(tool.name) || tool.name === "bash")),
         )
         .map((tool) => tool.name),
     );
@@ -143,6 +145,10 @@ export default function (pi: ExtensionAPI) {
       .map((content) => content.text)
       .join("\n")
       .trim();
+  }
+
+  function compacted(ctx: ExtensionContext) {
+    return ctx.sessionManager.getBranch().some((entry) => entry.type === "compaction");
   }
 
   async function select(model: Model, ctx: ExtensionContext) {
@@ -389,6 +395,15 @@ ${text}${extra}`;
       return;
     }
 
+    if (event.toolName === "bash") {
+      const command = typeof event.input.command === "string" ? event.input.command : "";
+      const reason = bashDenial(command);
+
+      if (reason) return { block: true, reason: `${mode} mode: ${reason}` };
+
+      return;
+    }
+
     if (!isSafe(event.toolName)) {
       return {
         block: true,
@@ -476,9 +491,12 @@ ${text}${extra}`;
       if (text) savedPlan = text;
     }
 
-    if ((mode === "plan" || mode === "apply") && savedPlan) {
+    // The plan is already in the conversation (plan history or the /apply kickoff
+    // message), so repeat it in the system prompt only once compaction may have
+    // summarized it away.
+    if ((mode === "plan" || mode === "apply") && savedPlan && compacted(ctx)) {
       event.systemPromptOptions.sections[PLAN_SECTION] =
-        `Approved plan. It stays authoritative if the conversation was compressed:\n\n${savedPlan}`;
+        `Approved plan. The conversation was compacted; this plan stays authoritative:\n\n${savedPlan}`;
     } else delete event.systemPromptOptions.sections[PLAN_SECTION];
   });
 
