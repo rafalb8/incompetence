@@ -1,10 +1,16 @@
 import path from "node:path";
 
+// Redirections that cannot write files or change what runs: fd duplication
+// (`2>&1`) and output discarded to /dev/null. Stripped before lexing, so they
+// are also removed inside quotes; that only affects rules matching such text.
+const HARMLESS_REDIRECT = /(^|\s)(?:[12]>&[12]|[12&]?>{1,2}\s*\/dev\/null)(?=\s|$|[;&|])/g;
+
 // Basic shell-command recognition, deliberately not a Bash interpreter.
-export function shellCommands(input: string): {
+export function shellCommands(raw: string): {
   commands: string[];
   uncertain: boolean;
 } {
+  const input = raw.replace(HARMLESS_REDIRECT, "$1 ");
   const groups: string[][] = [];
   let words: string[] = [];
   let word = "";

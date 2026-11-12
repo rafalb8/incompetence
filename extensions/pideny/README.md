@@ -70,7 +70,7 @@ file:.env
 
 - Configuration files named `.pideny` cannot be modified with direct `write` / `edit` calls. Shell commands directly referencing `.pideny` are blocked.
 - Direct `file:` restrictions do **not** control arbitrary access through Bash or other processes.
-- Bash command allowlists reject syntax the parser cannot confidently classify, including redirection (`>` / `2>&1`), background execution (`&`), variable expansion (`$`), and command substitution. Ordinary pipes (`|`) and `;` are split and checked command by command.
+- Bash command allowlists reject syntax the parser cannot confidently classify, including file redirection (`>`, `>>`, `<`; `2>&1` and output sent to `/dev/null` are tolerated), background execution (`&`), variable expansion (`$`), and command substitution. Ordinary pipes (`|`) and `;` are split and checked command by command.
 - Command-specific PowerShell rules (`powershell:...` or patterns matching PowerShell) are unsupported and **deny PowerShell calls** rather than risk unsafe prefix matching. Whole-tool `powershell` and `!powershell` rules still work.
 - `sudo`, `doas`, `xargs`, `busybox`, `sh -c`, and scripts run indirectly are **not** unwrapped or inspected. Deny-only Bash policies can miss commands hidden behind wrappers or expansion (for example, `sudo npm install` under `bash:npm`).
 - In deny-only mode, ambiguous Bash syntax is not rejected solely for being ambiguous. Restrict Bash entirely and use narrow exceptions when you need stronger control.
