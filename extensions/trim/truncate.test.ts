@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_MAX, limit, truncateText } from "./truncate.ts";
+import { DEFAULT_MAX, limit, parseCommand, truncateText } from "./truncate.ts";
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
 
@@ -58,4 +58,26 @@ test("limit reads PI_TRIM_MAX_CHARS safely", () => {
   assert.equal(limit({ PI_TRIM_MAX_CHARS: "abc" }), DEFAULT_MAX);
   assert.equal(limit({ PI_TRIM_MAX_CHARS: "50" }), DEFAULT_MAX);
   assert.equal(limit({ PI_TRIM_MAX_CHARS: "12.5" }), DEFAULT_MAX);
+});
+
+test("parseCommand: no arguments shows status", () => {
+  assert.deepEqual(parseCommand(""), { action: "status" });
+  assert.deepEqual(parseCommand("   "), { action: "status" });
+});
+
+test("parseCommand: numbers set the limit and 0 or off disables", () => {
+  assert.deepEqual(parseCommand("5000"), { action: "set", value: 5000 });
+  assert.deepEqual(parseCommand(" 200 "), { action: "set", value: 200 });
+  assert.deepEqual(parseCommand("0"), { action: "set", value: 0 });
+  assert.deepEqual(parseCommand("OFF"), { action: "set", value: 0 });
+});
+
+test("parseCommand: reset clears the override", () => {
+  assert.deepEqual(parseCommand("reset"), { action: "set", value: undefined });
+});
+
+test("parseCommand: rejects small, negative, fractional and unknown input", () => {
+  for (const input of ["199", "1", "-5", "12.5", "5k", "on", "5000 3000"]) {
+    assert.deepEqual(parseCommand(input), { action: "invalid" }, input);
+  }
 });

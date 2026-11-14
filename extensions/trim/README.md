@@ -1,6 +1,6 @@
 # Pi Trim extension
 
-Caps the size of tool output before it enters the model context, for small local models with small context windows. No commands and no dependencies beyond Pi and Node.js.
+Caps the size of tool output before it enters the model context, for small local models with small context windows. One command, `/trim`, and no dependencies beyond Pi and Node.js.
 
 ## Behavior
 
@@ -9,9 +9,20 @@ Caps the size of tool output before it enters the model context, for small local
 - Cuts happen on line boundaries when a boundary is near. The note says how many characters were omitted and suggests narrowing the request (`offset`/`limit`, `grep`, `head`, `tail`).
 - Short output, images, and other non-text parts are left unchanged. `structuredContent` is passed through unchanged.
 
+## Command
+
+| Command       | Effect                                                            |
+| ------------- | ----------------------------------------------------------------- |
+| `/trim`       | Show the current limit                                            |
+| `/trim 5000`  | Use that many characters (`200` or more)                          |
+| `/trim 0`     | Disable trimming (`/trim off` does the same)                      |
+| `/trim reset` | Go back to `PI_TRIM_MAX_CHARS`, or 6000 if it is unset or invalid |
+
+The setting applies immediately to later tool results. It is not saved: it lasts until `/trim reset` or until Pi restarts or reloads, and it takes priority over `PI_TRIM_MAX_CHARS`.
+
 ## Configuration
 
-Set `PI_TRIM_MAX_CHARS` before starting Pi:
+Set `PI_TRIM_MAX_CHARS` before starting Pi to change the starting value:
 
 | Value            | Effect                   |
 | ---------------- | ------------------------ |

@@ -1,7 +1,28 @@
 export type Mode = "head" | "headtail";
 
 export const DEFAULT_MAX = 6000;
-const MIN_MAX = 200;
+export const MIN_MAX = 200;
+
+export type Command =
+  | { action: "status" }
+  | { action: "set"; value: number | undefined }
+  | { action: "invalid" };
+
+/** Parses `/trim` arguments: none = status, a number = new limit (0 or `off` disables), `reset` = env/default. */
+export function parseCommand(args: string): Command {
+  const word = args.trim().toLowerCase();
+
+  if (!word) return { action: "status" };
+  if (word === "off") return { action: "set", value: 0 };
+  if (word === "reset") return { action: "set", value: undefined };
+  if (!/^\d+$/.test(word)) return { action: "invalid" };
+
+  const value = Number(word);
+
+  return value === 0 || value >= MIN_MAX
+    ? { action: "set", value }
+    : { action: "invalid" };
+}
 
 /** Character budget from `PI_TRIM_MAX_CHARS`; 0 disables trimming. */
 export function limit(env: Record<string, string | undefined>): number {
